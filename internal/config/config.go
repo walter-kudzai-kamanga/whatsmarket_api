@@ -9,6 +9,9 @@ type Config struct {
 	WhatsAppPhoneNumberID   string
 	WhatsAppGraphAPIVersion string
 	BaseURL                 string
+	JWTSecret               string
+	StoreDriver             string
+	DatabaseURL             string
 }
 
 func Load() Config {
@@ -19,6 +22,9 @@ func Load() Config {
 		WhatsAppPhoneNumberID:   getEnv("WHATSAPP_PHONE_NUMBER_ID", ""),
 		WhatsAppGraphAPIVersion: getEnv("WHATSAPP_GRAPH_API_VERSION", "v20.0"),
 		BaseURL:                 getEnv("BASE_URL", "http://localhost:8080"),
+		JWTSecret:               getEnv("JWT_SECRET", "change-me-super-secret"),
+		StoreDriver:             getEnv("STORE_DRIVER", "memory"),
+		DatabaseURL:             getEnv("DATABASE_URL", "postgres://postgres:postgres@localhost:5432/whatsmarket?sslmode=disable"),
 	}
 }
 

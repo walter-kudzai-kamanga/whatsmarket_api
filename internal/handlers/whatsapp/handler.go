@@ -87,20 +87,35 @@ func (h *Handler) Webhook(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ProcessText(phone, text string) string {
-	text = strings.ToLower(text)
+	intent := h.svc.ParseIntent(text)
 
-	if strings.Contains(text, "book") {
-		return "Send vendor ID and service name to book."
+	if intent["intent"] == "booking" {
+		return "Booking flow: send vendor_id, service and preferred time."
 	}
-	if strings.Contains(text, "compare") {
-		return "Send a product name or category to compare prices."
+	if intent["intent"] == "product_compare" {
+		results := h.svc.CompareProducts(intent["product"])
+		b, err := json.Marshal(map[string]any{"intent": "product_compare", "results": results})
+		if err != nil {
+			return "Error processing your request"
+		}
+		return string(b)
+	}
+	if strings.Contains(strings.ToLower(text), "near me") && intent["service_type"] != "" {
+		// Default center to Harare CBD; production can source from user's shared location pin.
+		results := h.svc.VendorsNear(intent["service_type"], -17.829, 31.053, 20)
+		b, err := json.Marshal(map[string]any{
+			"intent":       "service_search_nearby",
+			"service_type": intent["service_type"],
+			"results":      results,
+		})
+		if err != nil {
+			return "Error processing your request"
+		}
+		return string(b)
 	}
 
-	vendors, products := h.svc.Search(text)
-	b, err := json.Marshal(map[string]any{
-		"vendors":  vendors,
-		"products": products,
-	})
+	vendors, products := h.svc.Search(intent["query"])
+	b, err := json.Marshal(map[string]any{"intent": intent["intent"], "vendors": vendors, "products": products})
 	if err != nil {
 		return "Error processing your request"
 	}
