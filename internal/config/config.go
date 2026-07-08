@@ -1,0 +1,30 @@
+package config
+
+import "os"
+
+type Config struct {
+	Port                    string
+	WhatsAppVerifyToken     string
+	WhatsAppAccessToken     string
+	WhatsAppPhoneNumberID   string
+	WhatsAppGraphAPIVersion string
+	BaseURL                 string
+}
+
+func Load() Config {
+	return Config{
+		Port:                    getEnv("PORT", "8080"),
+		WhatsAppVerifyToken:     getEnv("WHATSAPP_VERIFY_TOKEN", "change-me"),
+		WhatsAppAccessToken:     getEnv("WHATSAPP_ACCESS_TOKEN", ""),
+		WhatsAppPhoneNumberID:   getEnv("WHATSAPP_PHONE_NUMBER_ID", ""),
+		WhatsAppGraphAPIVersion: getEnv("WHATSAPP_GRAPH_API_VERSION", "v20.0"),
+		BaseURL:                 getEnv("BASE_URL", "http://localhost:8080"),
+	}
+}
+
+func getEnv(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return d
+}
