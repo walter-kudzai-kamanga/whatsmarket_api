@@ -19,6 +19,12 @@ type Service struct {
 	jwtSecret []byte
 }
 
+type AuthClaims struct {
+	UserID string
+	Phone  string
+	Role   models.UserRole
+}
+
 func New(s store.Store, jwtSecret string) *Service {
 	return &Service{store: s, jwtSecret: []byte(jwtSecret)}
 }
@@ -29,6 +35,9 @@ func (s *Service) Products() []models.Product { return s.store.Products() }
 func (s *Service) RegisterUser(name, phone, email, password string, role models.UserRole) (models.User, string, error) {
 	if phone == "" || password == "" || name == "" {
 		return models.User{}, "", errors.New("name, phone and password are required")
+	}
+	if err := validatePasswordStrength(password); err != nil {
+		return models.User{}, "", err
 	}
 	if role == "" {
 		role = models.RoleCustomer
@@ -73,11 +82,43 @@ func (s *Service) issueToken(user models.User) (string, error) {
 		"sub":   user.ID,
 		"phone": user.Phone,
 		"role":  user.Role,
-		"exp":   time.Now().Add(24 * time.Hour).Unix(),
+		"iss":   "whatsmarket-api",
+		"aud":   "whatsmarket-clients",
+		"exp":   time.Now().Add(12 * time.Hour).Unix(),
 		"iat":   time.Now().Unix(),
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return token.SignedString(s.jwtSecret)
+}
+
+func (s *Service) ValidateToken(tokenString string) (AuthClaims, error) {
+	if len(s.jwtSecret) == 0 {
+		return AuthClaims{}, errors.New("jwt secret is not configured")
+	}
+	tok, err := jwt.Parse(tokenString, func(token *jwt.Token) (any, error) {
+		if token.Method.Alg() != jwt.SigningMethodHS256.Alg() {
+			return nil, errors.New("unexpected signing method")
+		}
+		return s.jwtSecret, nil
+	})
+	if err != nil || !tok.Valid {
+		return AuthClaims{}, errors.New("invalid token")
+	}
+	claims, ok := tok.Claims.(jwt.MapClaims)
+	if !ok {
+		return AuthClaims{}, errors.New("invalid token claims")
+	}
+	sub, _ := claims["sub"].(string)
+	phone, _ := claims["phone"].(string)
+	roleRaw, _ := claims["role"].(string)
+	if sub == "" || roleRaw == "" {
+		return AuthClaims{}, errors.New("invalid token claims")
+	}
+	return AuthClaims{
+		UserID: sub,
+		Phone:  phone,
+		Role:   models.UserRole(roleRaw),
+	}, nil
 }
 
 func (s *Service) FilterVendors(serviceType, suburb string, verifiedOnly bool) []models.Vendor {
@@ -317,4 +358,27 @@ func haversineKM(lat1, lon1, lat2, lon2 float64) float64 {
 
 func degToRad(d float64) float64 {
 	return d * math.Pi / 180
+}
+
+func validatePasswordStrength(password string) error {
+	if len(password) < 8 {
+		return errors.New("password must be at least 8 characters")
+	}
+	var hasUpper, hasLower, hasDigit, hasSpecial bool
+	for _, c := range password {
+		switch {
+		case c >= 'A' && c <= 'Z':
+			hasUpper = true
+		case c >= 'a' && c <= 'z':
+			hasLower = true
+		case c >= '0' && c <= '9':
+			hasDigit = true
+		default:
+			hasSpecial = true
+		}
+	}
+	if !hasUpper || !hasLower || !hasDigit || !hasSpecial {
+		return errors.New("password must include uppercase, lowercase, number and special character")
+	}
+	return nil
 }

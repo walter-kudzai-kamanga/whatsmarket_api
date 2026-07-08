@@ -2,7 +2,10 @@ package http
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -92,6 +95,10 @@ func (h *Handler) Vendors(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) RegisterVendor(w http.ResponseWriter, r *http.Request) {
+	if _, err := h.requireAuth(r, models.RoleVendor, models.RoleAdmin); err != nil {
+		http.Error(w, err.Error(), http.StatusUnauthorized)
+		return
+	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -165,6 +172,10 @@ func (h *Handler) Products(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) RegisterProduct(w http.ResponseWriter, r *http.Request) {
+	if _, err := h.requireAuth(r, models.RoleVendor, models.RoleAdmin); err != nil {
+		http.Error(w, err.Error(), http.StatusUnauthorized)
+		return
+	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -198,24 +209,24 @@ func (h *Handler) RegisterProduct(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	images, err := saveUploadedFiles(r, "images", "uploads/products/images")
+	images, err := saveUploadedFiles(r, "images", "uploads/products/images", "image")
 	if err != nil {
 		http.Error(w, "failed to save image files", http.StatusInternalServerError)
 		return
 	}
-	imagesAlt, err := saveUploadedFiles(r, "images[]", "uploads/products/images")
+	imagesAlt, err := saveUploadedFiles(r, "images[]", "uploads/products/images", "image")
 	if err != nil {
 		http.Error(w, "failed to save image files", http.StatusInternalServerError)
 		return
 	}
 	images = append(images, imagesAlt...)
 
-	videos, err := saveUploadedFiles(r, "videos", "uploads/products/videos")
+	videos, err := saveUploadedFiles(r, "videos", "uploads/products/videos", "video")
 	if err != nil {
 		http.Error(w, "failed to save video files", http.StatusInternalServerError)
 		return
 	}
-	videosAlt, err := saveUploadedFiles(r, "videos[]", "uploads/products/videos")
+	videosAlt, err := saveUploadedFiles(r, "videos[]", "uploads/products/videos", "video")
 	if err != nil {
 		http.Error(w, "failed to save video files", http.StatusInternalServerError)
 		return
@@ -407,6 +418,10 @@ func (h *Handler) Bookings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) UpdateBookingStatus(w http.ResponseWriter, r *http.Request) {
+	if _, err := h.requireAuth(r, models.RoleVendor, models.RoleAdmin); err != nil {
+		http.Error(w, err.Error(), http.StatusUnauthorized)
+		return
+	}
 	if r.Method != http.MethodPatch {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -441,6 +456,10 @@ func (h *Handler) UpdateBookingStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) CreateReminder(w http.ResponseWriter, r *http.Request) {
+	if _, err := h.requireAuth(r, models.RoleVendor, models.RoleAdmin); err != nil {
+		http.Error(w, err.Error(), http.StatusUnauthorized)
+		return
+	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -511,7 +530,7 @@ func defaultString(v, fallback string) string {
 	return v
 }
 
-func saveUploadedFiles(r *http.Request, field, targetDir string) ([]string, error) {
+func saveUploadedFiles(r *http.Request, field, targetDir, mediaKind string) ([]string, error) {
 	if r.MultipartForm == nil || r.MultipartForm.File == nil {
 		return nil, nil
 	}
@@ -519,14 +538,28 @@ func saveUploadedFiles(r *http.Request, field, targetDir string) ([]string, erro
 	if len(files) == 0 {
 		return nil, nil
 	}
+	if len(files) > 10 {
+		return nil, errors.New("too many files")
+	}
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		return nil, err
 	}
 
 	paths := make([]string, 0, len(files))
 	for _, fh := range files {
+		if fh.Size > 25*1024*1024 {
+			return nil, errors.New("file too large")
+		}
 		src, err := fh.Open()
 		if err != nil {
+			return nil, err
+		}
+		if err := validateUpload(fh, src, mediaKind); err != nil {
+			_ = src.Close()
+			return nil, err
+		}
+		if _, err := src.Seek(0, 0); err != nil {
+			_ = src.Close()
 			return nil, err
 		}
 		ext := filepath.Ext(fh.Filename)
@@ -546,4 +579,56 @@ func saveUploadedFiles(r *http.Request, field, targetDir string) ([]string, erro
 		paths = append(paths, "/"+filepath.ToSlash(dstPath))
 	}
 	return paths, nil
+}
+
+func validateUpload(fh *multipart.FileHeader, f multipart.File, mediaKind string) error {
+	buf := make([]byte, 512)
+	n, _ := f.Read(buf)
+	contentType := http.DetectContentType(buf[:n])
+	ext := strings.ToLower(filepath.Ext(fh.Filename))
+	validExt := false
+	allowed := map[string]bool{}
+
+	switch mediaKind {
+	case "image":
+		allowed = map[string]bool{".jpg": true, ".jpeg": true, ".png": true, ".webp": true}
+		if strings.HasPrefix(contentType, "image/") {
+			validExt = allowed[ext]
+		}
+	case "video":
+		allowed = map[string]bool{".mp4": true, ".mov": true, ".webm": true}
+		if strings.HasPrefix(contentType, "video/") || contentType == "application/octet-stream" {
+			validExt = allowed[ext]
+		}
+	default:
+		return errors.New("unsupported media kind")
+	}
+	if !validExt {
+		return errors.New("unsupported media format")
+	}
+	if mt, _, err := mime.ParseMediaType(contentType); err == nil && mt == "application/x-msdownload" {
+		return errors.New("unsafe file type")
+	}
+	return nil
+}
+
+func (h *Handler) requireAuth(r *http.Request, roles ...models.UserRole) (models.UserRole, error) {
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	if !strings.HasPrefix(auth, "Bearer ") {
+		return "", errors.New("missing bearer token")
+	}
+	token := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+	claims, err := h.svc.ValidateToken(token)
+	if err != nil {
+		return "", errors.New("invalid auth token")
+	}
+	if len(roles) == 0 {
+		return claims.Role, nil
+	}
+	for _, role := range roles {
+		if claims.Role == role {
+			return claims.Role, nil
+		}
+	}
+	return "", errors.New("insufficient permissions")
 }

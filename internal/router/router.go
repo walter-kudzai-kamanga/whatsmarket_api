@@ -2,6 +2,8 @@ package router
 
 import (
 	"net/http"
+	"sync"
+	"time"
 
 	httphandlers "whatsmarket/internal/handlers/http"
 	"whatsmarket/internal/handlers/whatsapp"
@@ -10,15 +12,28 @@ import (
 type Router struct {
 	hh *httphandlers.Handler
 	wh *whatsapp.Handler
+	rl *ipRateLimiter
 }
 
 func New(hh *httphandlers.Handler, wh *whatsapp.Handler) *Router {
-	return &Router{hh: hh, wh: wh}
+	return &Router{hh: hh, wh: wh, rl: newIPRateLimiter(120, time.Minute)}
 }
 
 func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	// Set common headers
+	// Security headers
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+
+	ip := req.Header.Get("X-Forwarded-For")
+	if ip == "" {
+		ip = req.RemoteAddr
+	}
+	if !r.rl.Allow(ip) {
+		http.Error(w, "too many requests", http.StatusTooManyRequests)
+		return
+	}
 
 	switch {
 	case req.URL.Path == "/health" && req.Method == http.MethodGet:
@@ -60,4 +75,39 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	default:
 		http.NotFound(w, req)
 	}
+}
+
+type ipRateLimiter struct {
+	limit  int
+	window time.Duration
+	mu     sync.Mutex
+	hits   map[string][]time.Time
+}
+
+func newIPRateLimiter(limit int, window time.Duration) *ipRateLimiter {
+	return &ipRateLimiter{
+		limit:  limit,
+		window: window,
+		hits:   make(map[string][]time.Time),
+	}
+}
+
+func (l *ipRateLimiter) Allow(ip string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	cutoff := now.Add(-l.window)
+	events := l.hits[ip]
+	filtered := events[:0]
+	for _, t := range events {
+		if t.After(cutoff) {
+			filtered = append(filtered, t)
+		}
+	}
+	if len(filtered) >= l.limit {
+		l.hits[ip] = filtered
+		return false
+	}
+	l.hits[ip] = append(filtered, now)
+	return true
 }

@@ -12,6 +12,7 @@ Go backend starter for a WhatsApp booking API + local SME marketplace.
 ## What this API supports
 - Service booking module (plumbers, electricians, salons, clinics)
 - JWT auth module (`/auth/register`, `/auth/login`)
+- Role-protected write endpoints using Bearer JWT
 - Vendor profiles with verification badges and ratings
 - Vendor registration with automatic location fallback from suburb
 - Proper distance search using Haversine (`/vendors/nearby`)
@@ -24,6 +25,8 @@ Go backend starter for a WhatsApp booking API + local SME marketplace.
 - Search and filtering by category, suburb, and verification status
 - WhatsApp intent parser for `book`, `compare`, and `near me` requests
 - Postgres persistence option with SQL migrations in `migrations/`
+- Postgres-only runtime persistence with connection pooling and health ping
+- Security hardening: password policy, upload validation, security headers, rate limiting
 
 ## Main endpoints
 - `POST /auth/register`
@@ -42,3 +45,10 @@ Go backend starter for a WhatsApp booking API + local SME marketplace.
 - `POST /notifications/reminders`
 - `GET /webhook`
 - `POST /webhook`
+
+## Important for you
+Set these in `.env`:
+
+- `STORE_DRIVER=postgres`
+- `DATABASE_URL=postgres://...`
+- `JWT_SECRET=<strong-random-secret>`
