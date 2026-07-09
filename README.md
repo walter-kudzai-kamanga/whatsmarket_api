@@ -8,6 +8,9 @@ Go backend starter for a WhatsApp booking API + local SME marketplace.
 3. go run ./cmd/api
 4. killing processes on a port sudo lsof -i :8080
 5. terminate sudo kill -9 PID
+6. you need to export the db:export DATABASE_URL="postgres://user:password@localhost:5432/whatsmarket?sslmode=disable"
+
+go run ./cmd/api
 
 ## What this API supports
 - Service booking module (plumbers, electricians, salons, clinics)
